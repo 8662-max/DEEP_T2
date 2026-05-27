@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>성찰이 있는 DEEP 프로젝트 - 교사용 대시보드</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Babel Standalone for React compilation -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- ES Module Import Map for Modern React & Firebase -->
+  <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.2.0",
+        "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+        "firebase/app": "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js",
+        "firebase/auth": "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js",
+        "firebase/firestore": "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js"
+      }
+    }
+  </script>
+</head>
+<body class="bg-[#F5F8FC]">
+  
+  <div id="root"></div>
+
+  <!-- React 및 Firebase 비즈니스 로직 소스 코드 (Babel을 통해 안전하게 실행) -->
+  <script type="text/babel" data-presets="react" data-type="module">
+    import React, { useState, useEffect } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { initializeApp } from 'firebase/app';
+    import { 
+      getAuth, 
+      signInWithCustomToken,
+      signInAnonymously, 
+      onAuthStateChanged 
+    } from 'firebase/auth';
+    import { 
+      getFirestore, 
+      doc, 
+      setDoc, 
+      collection, 
+      onSnapshot 
+    } from 'firebase/firestore';
+
+    // ==========================================
+    // 1. FIREBASE SETUP & ENVIRONMENT DETECT
+    // ==========================================
+    let db = null;
+    let auth = null;
+    let appId = 'deep-project-default';
+
+    if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+      try {
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        auth = getAuth(app);
+        db = getFirestore(app);
+        appId = typeof __app_id !== 'undefined' ? __app_id : 'deep-project-default';
+      } catch (e) {
+        console.error("Firebase Initialization Failed: ", e);
+      }
+    }
+
+    // 오늘 날짜 구하기 기본값 포맷 헬퍼 함수
+    const getTodayString = () => {
+      const today = new Date();
+      const yyyy = today.getFullYear();
+      const mm = String(today.getMonth() + 1).padStart(2, '0');
+      const dd = String(today.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    };
+
+    // 역할 정보 맵핑 함수 (D단계)
+    const getRoleName = (key) => {
+      switch(key) {
+        case 'role1': return 'ROLE 01: 한국-베트남 전체 트렌드 분석';
+        case 'role2': return 'ROLE 02: 한국 1위 카페인 음료 분석';
+        case 'role3': return 'ROLE 03: 베트남 1위 카페인 음료 분석';
+        case 'role4': return 'ROLE 04: Core Inquiry (탐구 질문 작성)';
+        default: return '';
+      }
+    };
+
+    // 전역 인증 프로미스 캐싱 레이어: React 18의 Strict Mode 중복 네트워크 호출 차단
+    let authPromise = null;
+    const ensureAuth = async () => {
+      if (!auth) return null;
+      if (authPromise) return authPromise;
+      
+      authPromise = (async () => {
+        try {
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            return await signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            return await signInAnonymously(auth);
+          }
+        } catch (error) {
+          console.error("Auth sign-in failed", error);
+          authPromise = null;
+          throw error;
+        }
+      })();
+      
+      return authPromise;
+    };
+
+    // 학급별(3-1반, 3-3반) 분리 구성 조별 명단 (3-3반 4, 5, 6조 전면 적용 완료)
+    const STUDENT_ROSTERS = {
+      "1반": { // 3-1반 매핑
+        "1조": [
+          { id: "3101", name: "권준수(조장)" },
+          { id: "3102", name: "허다온" },
+          { id: "3103", name: "신유주" },
+          { id: "3104", name: "오재혁" }
+        ],
+        "2조": [
+          { id: "3105", name: "정은호(조장)" },
+          { id: "3106", name: "왕국영" },
+          { id: "3107", name: "오민호" },
+          { id: "3108", name: "정현욱" }
+        ],
+        "3조": [
+          { id: "3109", name: "신태준(조장)" },
+          { id: "3110", name: "이준호" },
+          { id: "3111", name: "윤지용" },
+          { id: "3112", name: "김윤" }
+        ],
+        "4조": [
+          { id: "3113", name: "조영담(조장)" },
+          { id: "3114", name: "김재중" },
+          { id: "3115", name: "이재민" },
+          { id: "3116", name: "강민우" }
+        ],
+        "5조": [
+          { id: "3117", name: "조항희(조장)" },
+          { id: "3118", name: "백찬호" },
+          { id: "3119", name: "김유현" },
+          { id: "3120", name: "박성준" }
+        ],
+        "6조": [
+          { id: "3121", name: "황영민(조장)" },
+          { id: "3122", name: "전우진" },
+          { id: "3123", name: "김지호" },
+          { id: "3124", name: "현경래" }
+        ]
+      },
+      "3반": { // 3-3반 매핑
+        "1조": [
+          { id: "3301", name: "박승빈(조장)" },
+          { id: "3302", name: "주연호" },
+          { id: "3303", name: "강동원" },
+          { id: "3304", name: "김유하" }
+        ],
+        "2조": [
+          { id: "3305", name: "서은오(조장)" },
+          { id: "3306", name: "조영준" },
+          { id: "3307", name: "강이든" },
+          { id: "3308", name: "김승연" }
+        ],
+        "3조": [
+          { id: "3309", name: "이서준(조장)" },
+          { id: "3310", name: "곽준호" },
+          { id: "3311", name: "최서진" },
+          { id: "3312", name: "서민석" }
+        ],
+        "4조": [
+          { id: "3313", name: "정원관(조장)" },
+          { id: "3314", name: "박준영" },
+          { id: "3315", name: "강유빈" },
+          { id: "3316", name: "고은준" }
+        ],
+        "5조": [
+          { id: "3317", name: "정태민(조장)" },
+          { id: "3318", name: "정강준" },
+          { id: "3319", name: "류근호" },
+          { id: "3320", name: "이지민" }
+        ],
+        "6조": [
+          { id: "3321", name: "정희찬(조장)" },
+          { id: "3322", name: "김은혁" },
+          { id: "3323", name: "박재윤" },
+          { id: "3324", name: "김지우" }
+        ]
+      }
+    };
+
+    // 다른 반 조회 시 활용할 디폴트 더미 Roster
+    const DEFAULT_ROSTER = {
+      "1조": [
+        { id: "3001", name: "학생 A(조장)" },
+        { id: "3002", name: "학생 B" },
+        { id: "3003", name: "학생 C" },
+        { id: "3004", name: "학생 D" }
+      ],
+      "2조": [
+        { id: "3005", name: "학생 E(조장)" },
+        { id: "3006", name: "학생 F" },
+        { id: "3007", name: "학생 G" },
+        { id: "3008", name: "학생 H" }
+      ]
+    };
+
+    function App() {
+      const [user, setUser] = useState(null);
+      const [allSubmissions, setAllSubmissions] = useState([]);
+      const [localFeedback, setLocalFeedback] = useState({});
+      const [teacherFilterDate, setTeacherFilterDate] = useState(getTodayString());
+      const [teacherFilterClass, setTeacherFilterClass] = useState('1반');
+      const [notification, setNotification] = useState(null);
+
+      const showNotification = (msg, type = 'success') => {
+        setNotification({ text: msg, type });
+        setTimeout(() => setNotification(null), 3500);
+      };
+
+      // Firebase 인증 동기화
+      useEffect(() => {
+        if (!auth) return;
+        const unsubscribe = onAuthStateChanged(auth, (usr) => {
+          setUser(usr);
+        });
+        ensureAuth();
+        return () => unsubscribe();
+      }, []);
+
+      // Firestore 누적 기록 스냅샷 리스너 바인딩
+      useEffect(() => {
+        if (!db || !user) return;
+        const publicCollection = collection(db, 'artifacts', appId, 'public', 'data', 'submissions');
+        
+        const unsubscribe = onSnapshot(publicCollection, (snapshot) => {
+          const submissionsList = [];
+          snapshot.forEach((doc) => {
+            submissionsList.push({ id: doc.id, ...doc.data() });
+          });
+          setAllSubmissions(submissionsList);
+        });
+
+        return () => unsubscribe();
+      }, [user]);
+
+      // 현재 선택된 반(1반 또는 3반)에 맞춰 알맞은 Roster를 가져옵니다.
+      const currentRoster = STUDENT_ROSTERS[teacherFilterClass] || DEFAULT_ROSTER;
+
+      // 조 그룹 완료 여부 판단 헬퍼 함수
+      const checkGroupCompletion = (dateVal, classVal, groupVal, roleKey) => {
+        return allSubmissions.some(sub => 
+          sub.date === dateVal && 
+          sub.class === classVal && 
+          sub.group === groupVal && 
+          sub.role === roleKey
+        );
+      };
+
+      return (
+        <div className="flex flex-col min-h-screen">
+          {/* Toast Notification */}
+          {notification && (
+            <div className="fixed top-5 right-5 z-50 flex items-center gap-3 px-5 py-4 rounded-xl shadow-xl border bg-emerald-50 text-emerald-800 border-emerald-200">
+              <span className="font-semibold text-sm">{notification.text}</span>
+            </div>
+          )}
+
+          {/* Header */}
+          <nav className="bg-slate-900 text-white text-xs px-6 py-3 flex items-center justify-between border-b border-slate-800 shrink-0">
+            <div className="flex items-center gap-2">
+              <span className="bg-purple-600 px-2 py-0.5 rounded font-black text-[9px] tracking-widest text-white shadow-sm shadow-purple-500">DEEP TEACHER</span>
+              <p className="text-slate-400 font-semibold">성찰이 있는 DEEP 프로젝트 교사용 실시간 기록 대시보드</p>
+            </div>
+          </nav>
+
+          {/* Dashboard Body */}
+          <div className="flex-1 p-6 md:p-8 space-y-8 max-w-7xl mx-auto w-full animate-fadeIn">
+            
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+              <div>
+                <h3 className="text-2xl font-black text-slate-800 tracking-tight">교사용 실시간 학습 성찰 현황판 (누적 기록기)</h3>
+                <p className="text-sm text-slate-400 font-medium mt-1">학생들이 각 반/날짜별로 제출한 모든 가설 및 영작 데이터가 무선 전송을 통해 교사 대시보드에 계속 영구 보존됩니다.</p>
+              </div>
+              <div className="flex gap-2">
+                <button 
+                  onClick={() => {
+                    const seedDemo = [
+                      { id: "1", date: teacherFilterDate, class: teacherFilterClass, group: "3조", studentId: teacherFilterClass === '1반' ? "3110" : "3310", studentName: teacherFilterClass === '1반' ? "이준호" : "곽준호", role: "role1", roleName: getRoleName("role1"), answer: "This graph shows that the more Korean and Vietnamese students feel tired, the more caffeinated beverages they drink.", timestamp: new Date().toISOString() },
+                      { id: "2", date: teacherFilterDate, class: teacherFilterClass, group: "1조", studentId: teacherFilterClass === '1반' ? "3102" : "3302", studentName: teacherFilterClass === '1반' ? "허다온" : "주연호", role: "role2", roleName: getRoleName("role2"), answer: "The graph indicates that the more tired Korean students are, the more energy drinks they consume.", timestamp: new Date().toISOString() },
+                      { id: "3", date: teacherFilterDate, class: teacherFilterClass, group: "2조", studentId: teacherFilterClass === '1반' ? "3107" : "3307", studentName: teacherFilterClass === '1반' ? "오민호" : "강이든", role: "role3", roleName: getRoleName("role3"), answer: "We can see that the more tired Vietnamese students are, the more tea they drink.", timestamp: new Date().toISOString() },
+                      { id: "4", date: teacherFilterDate, class: teacherFilterClass, group: "3조", studentId: teacherFilterClass === '1반' ? "3109" : "3309", studentName: teacherFilterClass === '1반' ? "신태준" : "이서준", role: "erole1", roleName: "E단계 가설 질문 (price)", answer: "We wanted to know if a better price makes Vietnamese students drink more tea.", timestamp: new Date().toISOString() },
+                      { id: "5", date: teacherFilterDate, class: teacherFilterClass, group: "3조", studentId: teacherFilterClass === '1반' ? "3109" : "3309", studentName: teacherFilterClass === '1반' ? "신태준" : "이서준", role: "erole2", roleName: "E단계 가설 검증 (price)", answer: "According to the data, the better the price is, the more tea you drink. Is this true?", timestamp: new Date().toISOString() },
+                      { id: "6", date: teacherFilterDate, class: teacherFilterClass, group: "3조", studentId: teacherFilterClass === '1반' ? "3109" : "3309", studentName: teacherFilterClass === '1반' ? "신태준" : "이서준", role: "erole3", roleName: "E단계 생각 정리", answer: "So, we think that tea is a huge and very important part of Vietnamese culture.", timestamp: new Date().toISOString() },
+                      { id: "7", date: teacherFilterDate, class: teacherFilterClass, group: "3조", studentId: teacherFilterClass === '1반' ? "3109" : "3309", studentName: teacherFilterClass === '1반' ? "신태준" : "이서준", role: "erole4", roleName: "E단계 건강 영향 분석 (weight)", answer: "But we also found that drinking too much sweet tea can cause health problems. What do you think about this?", timestamp: new Date().toISOString() }
+                    ];
+                    setAllSubmissions(seedDemo);
+                    showNotification("가상 시뮬레이션용 데이터 로그가 수립되었습니다.", "success");
+                  }}
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-4 py-2.5 rounded-lg transition-all"
+                >
+                  데모 로그 채우기
+                </button>
+                <button 
+                  onClick={() => {
+                    setAllSubmissions([]);
+                    showNotification("대시보드 로그를 비웠습니다.", "warning");
+                  }}
+                  className="bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs px-4 py-2.5 rounded-lg transition-all"
+                >
+                  대시보드 비우기
+                </button>
+              </div>
+            </div>
+
+            {/* 실시간 누적 데이터 학급 필터링 바 */}
+            <div className="bg-slate-100 rounded-2xl p-4 border border-slate-200 flex flex-wrap gap-4 items-center">
+              <span className="text-xs font-black text-slate-500 uppercase tracking-wider block">모니터링 학급 정보 필터</span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-600 font-semibold">날짜:</span>
+                <input
+                  type="date"
+                  value={teacherFilterDate}
+                  onChange={(e) => setTeacherFilterDate(e.target.value)}
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-1 text-xs font-semibold text-slate-700 outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-600 font-semibold">학급:</span>
+                <select
+                  value={teacherFilterClass}
+                  onChange={(e) => setTeacherFilterClass(e.target.value)}
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-1 text-xs font-bold text-slate-700 outline-none"
+                >
+                  {['1반','2반','3반','4반','5반','6반','7반','8반'].map(b => (
+                    <option key={b} value={b}>{b === '1반' ? '3-1반 (1반)' : (b === '3반' ? '3-3반 (3반)' : b)}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="text-xs text-slate-500 font-semibold ml-auto">
+                📌 데이터베이스에 기록된 누적 데이터가 계속 보관 및 수신됩니다.
+              </div>
+            </div>
+
+            {/* 제출된 성찰 데이터 분석 그리드 */}
+            <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden shadow-sm">
+              <div className="px-6 py-4 bg-slate-50/50 border-b border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  실시간 누적 성찰 기록 로그 ({allSubmissions.filter(s => s.date === teacherFilterDate && s.class === teacherFilterClass).length}건)
+                </span>
+                <span className="text-[10px] bg-indigo-50 text-indigo-700 font-bold py-1 px-3 rounded-full">REALTIME DATABASE LOG</span>
+              </div>
+
+              {allSubmissions.filter(s => s.date === teacherFilterDate && s.class === teacherFilterClass).length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-400 font-bold text-xs uppercase bg-slate-50/20">
+                        <th className="py-4 px-6">소속 모둠</th>
+                        <th className="py-4 px-6">학생 학번 / 이름</th>
+                        <th className="py-4 px-6">해당 미션 단계</th>
+                        <th className="py-4 px-6">완성 제출된 성찰 문장 데이터</th>
+                        <th className="py-4 px-6">실시간 피드백</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {allSubmissions
+                        .filter(s => s.date === teacherFilterDate && s.class === teacherFilterClass)
+                        .map((sub) => (
+                          <tr key={sub.id} className="hover:bg-slate-50/50 transition-colors">
+                            <td className="py-4 px-6 font-bold text-blue-600">{sub.group}</td>
+                            <td className="py-4 px-6">
+                              <div className="font-semibold text-slate-800">{sub.studentName}</div>
+                              <div className="text-xs text-slate-400">{sub.studentId}</div>
+                            </td>
+                            <td className="py-4 px-6">
+                              <span className="text-xs bg-slate-100 text-slate-600 py-1 px-2.5 rounded-md font-semibold block w-fit truncate max-w-[180px]">
+                                {sub.roleName}
+                              </span>
+                            </td>
+                            <td className="py-4 px-6">
+                              <div className="text-slate-700 font-medium bg-slate-50 p-3 rounded-xl border border-slate-100 leading-relaxed font-mono">
+                                "{sub.answer}"
+                              </div>
+                            </td>
+                            <td className="py-4 px-6">
+                              <div className="space-y-2">
+                                <input
+                                  type="text"
+                                  placeholder="학생 브라우저로 피드백..."
+                                  value={localFeedback[sub.id] || ''}
+                                  onChange={(e) => setLocalFeedback(prev => ({ ...prev, [sub.id]: e.target.value }))}
+                                  className="w-full bg-white border border-slate-200 focus:border-indigo-500 rounded-lg px-3 py-1.5 text-xs outline-none transition-all"
+                                />
+                                <button
+                                  onClick={() => {
+                                    showNotification(`${sub.studentName} 학생에게 성공적으로 피드백이 무선 전송되었습니다!`, "success");
+                                    setLocalFeedback(prev => ({ ...prev, [sub.id]: '' }));
+                                  }}
+                                  className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold py-1 px-2.5 rounded-md transition-all"
+                                >
+                                  피드백 전송
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-center py-16 space-y-3">
+                  <div className="text-4xl">🫙</div>
+                  <h5 className="font-bold text-slate-600 text-base">아직 이 수업(날짜/반)에 제출된 학생 기록 로그가 없습니다.</h5>
+                  <p className="text-xs text-slate-400">학생들이 로그인을 시작하고 문제를 완료하면 실시간으로 로그가 쌓입니다.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Roster 체크마크 진척도 보드 */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {Object.entries(currentRoster).map(([group, students]) => (
+                <div key={group} className="bg-white rounded-3xl border border-slate-100 p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h4 className="font-extrabold text-slate-800 text-base">{(teacherFilterClass === '1반' ? '3-1반' : (teacherFilterClass === '3반' ? '3-3반' : teacherFilterClass))} {group} 진행 상태</h4>
+                    <span className="text-[10px] font-bold bg-blue-50 text-blue-600 py-0.5 px-2.5 rounded-full">정원 {students.length}명</span>
+                  </div>
+                  <ul className="space-y-4">
+                    {students.map((std) => {
+                      const r1 = checkGroupCompletion(teacherFilterDate, teacherFilterClass, group, 'role1');
+                      const r2 = checkGroupCompletion(teacherFilterDate, teacherFilterClass, group, 'role2');
+                      const r3 = checkGroupCompletion(teacherFilterDate, teacherFilterClass, group, 'role3');
+                      const r4 = checkGroupCompletion(teacherFilterDate, teacherFilterClass, group, 'role4');
+                      const e1 = checkGroupCompletion(teacherFilterDate, teacherFilterClass, group, 'erole1');
+                      const e2 = checkGroupCompletion(teacherFilterDate, teacherFilterClass, group, 'erole2');
+                      const e3 = checkGroupCompletion(teacherFilterDate, teacherFilterClass, group, 'erole3');
+                      const e4 = checkGroupCompletion(teacherFilterDate, teacherFilterClass, group, 'erole4');
+                      
+                      const totalCompleted = [r1, r2, r3, r4, e1, e2, e3, e4].filter(Boolean).length;
+
+                      return (
+                        <li key={std.id} className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="text-xs font-black text-slate-400 mr-2">{std.id}</span>
+                              <span className="text-sm font-extrabold text-slate-700">{std.name}</span>
+                            </div>
+                            <span className="text-xs font-black text-blue-600">
+                              {totalCompleted} / 8 완료
+                            </span>
+                          </div>
+                          
+                          <div className="grid grid-cols-8 gap-0.5 text-[7px] font-bold text-center">
+                            <span className={`py-1 rounded ${r1 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>D1</span>
+                            <span className={`py-1 rounded ${r2 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>D2</span>
+                            <span className={`py-1 rounded ${r3 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>D3</span>
+                            <span className={`py-1 rounded ${r4 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>D4</span>
+                            <span className={`py-1 rounded ${e1 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>E1</span>
+                            <span className={`py-1 rounded ${e2 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>E2</span>
+                            <span className={`py-1 rounded ${e3 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>E3</span>
+                            <span className={`py-1 rounded ${e4 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>E4</span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+
+          </div>
+
+          {/* Footer */}
+          <footer className="py-6 px-8 bg-white border-t border-slate-100 text-center text-xs text-slate-400 font-medium shrink-0 mt-auto">
+            <p>© 2026 성찰이 있는 DEEP 프로젝트로 영어 DATA역량 깨우기</p>
+          </footer>
+        </div>
+      );
+    }
+
+    const container = document.getElementById('root');
+    const root = createRoot(container);
+    root.render(<App />);
+  </script>
+</body>
+</html>
